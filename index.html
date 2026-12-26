@@ -1,0 +1,458 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+	<head>
+		<meta charset="utf-8">
+		<meta name="viewport" content="width=device-width, user-scalable=no, initial-scale=1.0">
+		<title>Wild Bonds</title>
+		<style>
+html, body, #canvas {
+	margin: 0;
+	padding: 0;
+	border: 0;
+}
+
+/* Sem zoom, sem puxar para atualizar, sem seleção nem menu ao segurar o dedo, sem destaque do toque. */
+body {
+	color: white;
+	background-color: black;
+	overflow: hidden;
+	touch-action: none;
+	overscroll-behavior: none;
+	user-select: none;
+	-webkit-user-select: none;
+	-webkit-touch-callout: none;
+	-webkit-tap-highlight-color: transparent;
+}
+
+#canvas {
+	display: block;
+}
+
+#canvas:focus {
+	outline: none;
+}
+
+#status, #status-splash, #status-progress {
+	position: absolute;
+	left: 0;
+	right: 0;
+}
+
+#status, #status-splash {
+	top: 0;
+	bottom: 0;
+}
+
+#status {
+	background-color: #242424;
+	display: flex;
+	flex-direction: column;
+	justify-content: center;
+	align-items: center;
+	visibility: hidden;
+}
+
+#status-splash {
+	max-height: 100%;
+	max-width: 100%;
+	margin: auto;
+}
+
+#status-splash.show-image--false {
+	display: none;
+}
+
+#status-splash.fullsize--true {
+	height: 100%;
+	width: 100%;
+	object-fit: contain;
+}
+
+#status-splash.use-filter--false {
+	image-rendering: pixelated;
+}
+
+#status-progress, #status-notice, #status-hint {
+	display: none;
+}
+
+#status-progress {
+	bottom: 10%;
+	width: 50%;
+	margin: 0 auto;
+}
+
+#status-notice {
+	background-color: #5b3943;
+	border-radius: 0.5rem;
+	border: 1px solid #9b3943;
+	color: #e0e0e0;
+	font-family: 'Noto Sans', 'Droid Sans', Arial, sans-serif;
+	line-height: 1.3;
+	margin: 0 2rem;
+	overflow: hidden;
+	padding: 1rem;
+	text-align: center;
+	z-index: 1;
+}
+
+/* A dica embaixo da barra de progresso: as teclas no PC, a Tela de Início no iPhone. */
+#status-hint {
+	position: absolute;
+	left: 0;
+	right: 0;
+	bottom: calc(10% + 1.5rem);
+	max-width: 34rem;
+	margin: 0 auto;
+	padding: 0 1rem;
+	color: #e0e0e0;
+	font-family: 'Noto Sans', 'Droid Sans', Arial, sans-serif;
+	font-size: 0.95rem;
+	line-height: 1.4;
+	text-align: center;
+}
+
+/* O jogo é deitado: com o celular em pé, o aviso cobre a tela. */
+#gire {
+	position: fixed;
+	inset: 0;
+	z-index: 2;
+	display: none;
+	flex-direction: column;
+	justify-content: center;
+	align-items: center;
+	padding: 2rem;
+	background-color: #1a1c2c;
+	color: #e0e0e0;
+	font-family: 'Noto Sans', 'Droid Sans', Arial, sans-serif;
+	font-size: 1.1rem;
+	line-height: 1.4;
+	text-align: center;
+}
+
+#gire-icone {
+	font-size: 3rem;
+	margin-bottom: 1rem;
+}
+
+/* A dica da Tela de Início também aqui: em pé, este aviso cobre a tela de carregamento. */
+#gire-dica {
+	max-width: 24rem;
+	font-size: 0.95rem;
+}
+
+@media (orientation: portrait) and (pointer: coarse) {
+	#gire {
+		display: flex;
+	}
+}
+		</style>
+		<!-- Na Tela de Início do iPhone e do Android, o jogo abre sem a barra do navegador. -->
+		<meta name="mobile-web-app-capable" content="yes">
+		<meta name="apple-mobile-web-app-capable" content="yes">
+		<meta name="apple-mobile-web-app-status-bar-style" content="black">
+		<meta name="apple-mobile-web-app-title" content="Wild Bonds">
+		<!-- O jogo vai só num link para quem recebe: os buscadores não listam a página. -->
+		<meta name="robots" content="noindex, nofollow">
+		<link id="-gd-engine-icon" rel="icon" type="image/png" href="index.icon.png" />
+<link rel="apple-touch-icon" href="index.apple-touch-icon.png"/>
+
+	</head>
+	<body>
+		<canvas id="canvas">
+			Este navegador não consegue mostrar o jogo.
+		</canvas>
+
+		<noscript>
+			O jogo precisa do JavaScript ligado.
+		</noscript>
+
+		<div id="status">
+			<img id="status-splash" class="show-image--true fullsize--true use-filter--true" src="index.png" alt="">
+			<progress id="status-progress"></progress>
+			<div id="status-notice"></div>
+			<p id="status-hint"></p>
+		</div>
+
+		<div id="gire">
+			<div id="gire-icone">↻</div>
+			<p>Gire o celular para jogar deitado.</p>
+			<p id="gire-dica"></p>
+		</div>
+
+		<script>
+// Página saindo de cena (outro app, outra aba, a tela apagada). O que o Godot 4.7.2 não faz sozinho:
+// - O som continua tocando com a página escondida: os AudioContext do jogo ficam guardados aqui e são
+//   suspensos ao esconder (e retomados ao voltar, só os que esta página suspendeu).
+// - O save que o jogo grava ao sair de cena (web.gd) vai para o IndexedDB só no quadro seguinte, e a
+//   página escondida não desenha quadros. Por alguns segundos depois de esconder, os quadros vão por
+//   setTimeout. Funciona porque o laço do emscripten chama o requestAnimationFrame global a cada quadro
+//   (MainLoop.requestAnimationFrame no godot.js do 4.7.2): conferir de novo ao trocar a versão do Godot.
+(function () {
+	const audioContexts = [];
+	['AudioContext', 'webkitAudioContext'].forEach((name) => {
+		const Native = window[name];
+		if (typeof Native !== 'function') {
+			return;
+		}
+		window[name] = class extends Native {
+			constructor(...args) {
+				super(...args);
+				audioContexts.push(this);
+			}
+		};
+	});
+
+	const TICK_HIDDEN_MS = 3000;
+	const nativeRequest = window.requestAnimationFrame.bind(window);
+	const nativeCancel = window.cancelAnimationFrame.bind(window);
+	const frames = new Map(); // id -> { callback, raf, timer }
+	let lastId = 0;
+	let tickUntil = 0;
+
+	function runFrame(id) {
+		const frame = frames.get(id);
+		if (!frame) {
+			return;
+		}
+		frames.delete(id);
+		frame.callback(performance.now());
+	}
+
+	function schedule(id, frame) {
+		if (document.hidden && performance.now() < tickUntil) {
+			frame.raf = 0;
+			frame.timer = setTimeout(() => runFrame(id), 16);
+		} else {
+			frame.timer = 0;
+			frame.raf = nativeRequest(() => runFrame(id));
+		}
+	}
+
+	window.requestAnimationFrame = function (callback) {
+		lastId += 1;
+		const frame = { callback: callback, raf: 0, timer: 0 };
+		frames.set(lastId, frame);
+		schedule(lastId, frame);
+		return lastId;
+	};
+
+	window.cancelAnimationFrame = function (id) {
+		const frame = frames.get(id);
+		if (!frame) {
+			return;
+		}
+		frames.delete(id);
+		if (frame.raf) {
+			nativeCancel(frame.raf);
+		}
+		if (frame.timer) {
+			clearTimeout(frame.timer);
+		}
+	};
+
+	const suspendedHere = new Set();
+	document.addEventListener('visibilitychange', () => {
+		if (document.hidden) {
+			audioContexts.forEach((ctx) => {
+				if (ctx.state === 'running') {
+					suspendedHere.add(ctx);
+					ctx.suspend().catch(() => {});
+				}
+			});
+			tickUntil = performance.now() + TICK_HIDDEN_MS;
+			frames.forEach((frame, id) => {
+				if (frame.raf) {
+					nativeCancel(frame.raf);
+					schedule(id, frame);
+				}
+			});
+		} else {
+			tickUntil = 0;
+			suspendedHere.forEach((ctx) => {
+				if (ctx.state === 'suspended') {
+					ctx.resume().catch(() => {});
+				}
+			});
+			suspendedHere.clear();
+		}
+	});
+
+	// O som no iPhone e no iPad (todo navegador de lá usa o motor do Safari):
+	// - A chave de silencioso cala o Web Audio, a não ser que a página se declare um tocador de mídia
+	//   (audioSession, do iOS 16.4 em diante). Em troca, o jogo interrompe a música de outro app.
+	// - O Godot liga o som no touchstart, que o Safari não conta como gesto: só o fim do toque vale. E
+	//   depois de uma ligação ou da Siri, o som fica parado ("interrupted") até alguém o retomar.
+	if (navigator.audioSession) {
+		try {
+			navigator.audioSession.type = 'playback';
+		} catch (err) {
+			console.warn(err);
+		}
+	}
+	function wakeAudio() {
+		if (document.hidden) {
+			return;
+		}
+		audioContexts.forEach((ctx) => {
+			if (ctx.state !== 'running' && ctx.state !== 'closed') {
+				ctx.resume().catch(() => {});
+			}
+		});
+	}
+	['touchend', 'pointerup', 'click', 'keydown'].forEach((name) => {
+		document.addEventListener(name, wakeAudio, true);
+	});
+}());
+
+// Tela cheia no Android: o primeiro toque na página pede tela cheia e trava o celular deitado (o
+// navegador só aceita logo depois de um gesto). Uma vez por carregamento: se o jogador sair dela, o
+// jogo não pede de novo (o "voltar" do Android sai da tela cheia antes de chegar ao jogo). O iPhone
+// não tem tela cheia fora de vídeos: lá o jeito é a Tela de Início (a dica da tela de carregamento).
+(function () {
+	if (!/Android/i.test(navigator.userAgent)) {
+		return;
+	}
+	let asked = false;
+	function askFullscreen() {
+		const page = document.documentElement;
+		const ask = page.requestFullscreen || page.webkitRequestFullscreen;
+		if (asked || !ask || document.fullscreenElement) {
+			return;
+		}
+		asked = true;
+		const done = ask.call(page, { navigationUI: 'hide' });
+		if (done && done.then) {
+			done.then(() => {
+				if (screen.orientation && screen.orientation.lock) {
+					screen.orientation.lock('landscape').catch(() => {});
+				}
+			}).catch(() => {});
+		}
+	}
+	document.addEventListener('pointerup', askFullscreen, true);
+	document.addEventListener('touchend', askFullscreen, true);
+}());
+
+// Sem HTTPS (num endereço da rede de casa, por exemplo) o navegador não tem audioWorklet, e o Godot
+// 4.7.2 trava ao preparar o som. Com este substituto o jogo abre, só que sem som.
+if (window.BaseAudioContext && !('audioWorklet' in BaseAudioContext.prototype)) {
+	console.warn('Página sem HTTPS: o jogo roda sem som.');
+	Object.defineProperty(BaseAudioContext.prototype, 'audioWorklet', {
+		get() {
+			return { addModule: () => new Promise(() => {}) };
+		},
+		configurable: true,
+	});
+}
+		</script>
+		<script src="index.js"></script>
+		<script>
+const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":30227876,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
+const GODOT_THREADS_ENABLED = false;
+const engine = new Engine(GODOT_CONFIG);
+
+(function () {
+	const statusOverlay = document.getElementById('status');
+	const statusProgress = document.getElementById('status-progress');
+	const statusNotice = document.getElementById('status-notice');
+	const statusHint = document.getElementById('status-hint');
+
+	let initializing = true;
+	let statusMode = '';
+
+	function setStatusMode(mode) {
+		if (statusMode === mode || !initializing) {
+			return;
+		}
+		if (mode === 'hidden') {
+			statusOverlay.remove();
+			initializing = false;
+			return;
+		}
+		statusOverlay.style.visibility = 'visible';
+		statusProgress.style.display = mode === 'progress' ? 'block' : 'none';
+		statusNotice.style.display = mode === 'notice' ? 'block' : 'none';
+		statusHint.style.display = mode === 'progress' && statusHint.textContent ? 'block' : 'none';
+		statusMode = mode;
+	}
+
+	function setStatusNotice(text) {
+		while (statusNotice.lastChild) {
+			statusNotice.removeChild(statusNotice.lastChild);
+		}
+		const lines = text.split('\n');
+		lines.forEach((line) => {
+			statusNotice.appendChild(document.createTextNode(line));
+			statusNotice.appendChild(document.createElement('br'));
+		});
+	}
+
+	// Como adicionar à Tela de Início, no iPhone e no iPad (que se apresenta como Mac, mas tem toque),
+	// se o jogo ainda não foi aberto por lá. Aparece no carregamento e no aviso de girar o celular.
+	function homeScreenHint() {
+		const ios = /iPhone|iPad|iPod/.test(navigator.userAgent)
+			|| (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+		const standalone = navigator.standalone === true
+			|| window.matchMedia('(display-mode: standalone)').matches;
+		if (ios && !standalone) {
+			return 'Para jogar em tela cheia, toque em Compartilhar e depois em "Adicionar à Tela de Início". '
+				+ 'Assim o navegador também não apaga o seu save depois de alguns dias sem jogar.';
+		}
+		return '';
+	}
+
+	// A dica enquanto o jogo baixa: a da Tela de Início ou, no PC, as teclas.
+	function loadingHint() {
+		const home = homeScreenHint();
+		if (home) {
+			return home;
+		}
+		if (window.matchMedia('(pointer: fine)').matches) {
+			return 'Teclado: setas ou WASD andam, Z ou Enter é o A, X ou Esc é o B, C ou M abre o menu.';
+		}
+		return '';
+	}
+
+	function displayFailureNotice(err) {
+		console.error(err);
+		if (err instanceof Error) {
+			setStatusNotice(err.message);
+		} else if (typeof err === 'string') {
+			setStatusNotice(err);
+		} else {
+			setStatusNotice('Aconteceu um erro desconhecido.');
+		}
+		setStatusMode('notice');
+		initializing = false;
+	}
+
+	const missing = Engine.getMissingFeatures({
+		threads: GODOT_THREADS_ENABLED,
+	});
+
+	if (missing.length !== 0) {
+		displayFailureNotice('Este navegador não tem o que o jogo precisa para rodar:\n' + missing.join('\n'));
+	} else {
+		statusHint.textContent = loadingHint();
+		document.getElementById('gire-dica').textContent = homeScreenHint();
+		setStatusMode('progress');
+		engine.startGame({
+			'onProgress': function (current, total) {
+				if (current > 0 && total > 0) {
+					statusProgress.value = current;
+					statusProgress.max = total;
+				} else {
+					statusProgress.removeAttribute('value');
+					statusProgress.removeAttribute('max');
+				}
+			},
+		}).then(() => {
+			setStatusMode('hidden');
+		}, displayFailureNotice);
+	}
+}());
+		</script>
+	</body>
+</html>
+
